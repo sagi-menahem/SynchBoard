@@ -1,0 +1,12 @@
+[Unit]
+Description=SynchBoard local dependency monitor
+After=docker.service network-online.target cloudflared.service tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/lib/synchboard-monitor/synchboard-monitor.py
+TimeoutStartSec=70s
+StandardOutput=null
+StandardError=null

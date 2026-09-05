@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the SynchBoard local dependency monitor every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+Persistent=true
+Unit=synchboard-monitor.service
+
+[Install]
+WantedBy=timers.target
