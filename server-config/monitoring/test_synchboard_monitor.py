@@ -5,6 +5,9 @@ from __future__ import annotations
 import importlib.util
 import sys
 import unittest
+import json
+import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -32,6 +35,24 @@ class Response:
 
 
 class MonitorHttpTests(unittest.TestCase):
+    def test_configured_backup_requires_fresh_success_and_active_timer(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            status = Path(directory) / "status.json"
+            config.write_text("{}", encoding="utf-8")
+            with patch.object(monitor, "BACKUP_CONFIG", config), patch.object(
+                monitor, "BACKUP_STATUS", status
+            ), patch.object(monitor, "check_service", return_value=monitor.Check(True)) as service:
+                self.assertFalse(monitor.check_backup().ok)
+                for hours, success, expected in [(1, True, True), (40, True, False), (1, False, False)]:
+                    status.write_text(json.dumps({
+                        "lastSuccess": success,
+                        "lastSuccessful": (datetime.now(UTC) - timedelta(hours=hours)).isoformat(),
+                    }), encoding="utf-8")
+                    self.assertEqual(monitor.check_backup().ok, expected)
+                service.return_value = monitor.Check(False)
+                self.assertEqual(monitor.check_backup().reason, "backup_timer_not_active")
+
     def test_healthy_frontend_and_feature_config(self) -> None:
         with patch.object(monitor, "build_opener") as build_opener:
             build_opener.return_value.open.return_value = Response()

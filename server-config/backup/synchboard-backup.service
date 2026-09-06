@@ -1,0 +1,18 @@
+[Unit]
+Description=Create an encrypted SynchBoard backup
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=GNUPGHOME=/var/lib/synchboard-backup/gnupg
+ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/synchboard-backup/gnupg
+ExecStart=/usr/local/sbin/synchboard-backup
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=full
+ReadWritePaths=/var/lib/synchboard-backup /etc/synchboard-backup
+TimeoutStartSec=45min
+TimeoutStopSec=30s

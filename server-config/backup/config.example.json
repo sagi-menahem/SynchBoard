@@ -1,0 +1,12 @@
+{
+  "repo_dir": "/home/sagi/Documents/SynchBoard",
+  "postgres_container": "synchboard-postgres",
+  "uploads_volume": "synchboard_backend_uploads",
+  "rclone_remote": "synchboard-backups:",
+  "drive_folder_id": "REPLACE_WITH_DEDICATED_FOLDER_ID",
+  "system_paths": [
+    "/etc/systemd/system",
+    "/etc/NetworkManager/system-connections",
+    "/etc/cloudflared/token"
+  ]
+}

@@ -22,6 +22,8 @@ except ModuleNotFoundError:  # pragma: no cover - systemd hosts provide syslog.
 
 
 STATUS_PATH = Path("/var/lib/synchboard-monitor/status.json")
+BACKUP_CONFIG = Path("/etc/synchboard-backup/config.json")
+BACKUP_STATUS = Path("/var/lib/synchboard-backup/status.json")
 HTTP_TIMEOUT_SECONDS = 5
 COMMAND_TIMEOUT_SECONDS = 5
 CONTAINERS = (
@@ -225,6 +227,24 @@ def check_network_manager_disconnects() -> Check:
     return Check(not disconnected, "recent_networkmanager_disconnect" if disconnected else None)
 
 
+def check_backup() -> Check:
+    if not BACKUP_CONFIG.exists():
+        return Check(True)
+    if not check_service("synchboard-backup.timer").ok:
+        return Check(False, "backup_timer_not_active")
+    try:
+        status = json.loads(BACKUP_STATUS.read_text(encoding="utf-8"))
+        if status.get("lastSuccess") is not True:
+            return Check(False, "last_backup_failed")
+        completed = datetime.fromisoformat(status["lastSuccessful"])
+        age = (datetime.now(UTC) - completed).total_seconds()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return Check(False, "backup_status_missing_or_invalid")
+    if not -300 <= age <= 36 * 3600:
+        return Check(False, "backup_not_fresh")
+    return Check(True)
+
+
 def run_checks() -> dict[str, Check]:
     checks: dict[str, Callable[[], Check]] = {
         "frontend": check_frontend,
@@ -237,6 +257,7 @@ def run_checks() -> dict[str, Check]:
         "cloudflaredHaConnections": check_cloudflared_connections,
         "defaultRoute": check_default_route,
         "networkManagerRecentDisconnects": check_network_manager_disconnects,
+        "backup": check_backup,
     }
     results: dict[str, Check] = {}
     for name, check in checks.items():

@@ -24,3 +24,7 @@ end-to-end application-flow check.
 
 No external notifications are configured. If the host itself is offline, this
 local monitor cannot notify an external target.
+
+When `/etc/synchboard-backup/config.json` exists, monitoring also requires the
+backup timer to be active and the last attempt to have succeeded within 36 hours.
+A failed attempt or a stale/missing status is unhealthy.

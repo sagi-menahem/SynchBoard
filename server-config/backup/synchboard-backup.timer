@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SynchBoard backup daily
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Jerusalem
+Persistent=true
+RandomizedDelaySec=10m
+Unit=synchboard-backup.service
+
+[Install]
+WantedBy=timers.target
