@@ -35,6 +35,18 @@ class Response:
 
 
 class MonitorHttpTests(unittest.TestCase):
+    def test_backend_health_requires_exact_200_and_status_only_up(self):
+        for response, expected in [
+            ('{"status":"UP"}\n200', True),
+            ('\n302', False),
+            ('{"status":"DOWN"}\n503', False),
+            ('{"status":"DOWN"}\n200', False),
+            ('{"status":"UP","components":{}}\n200', False),
+            ('<html>login</html>\n200', False),
+        ]:
+            with self.subTest(response=response), patch.object(monitor, "command", return_value=(True, response)):
+                self.assertEqual(monitor.check_backend_health().ok, expected)
+
     def test_configured_backup_requires_fresh_success_and_active_timer(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.json"

@@ -16,7 +16,8 @@ sudo systemctl enable --now synchboard-monitor.timer
 ```
 
 The monitor checks the public frontend for an exact HTTP 200 (redirects fail),
-the public feature-config JSON shape, PostgreSQL through the existing container
+the public feature-config JSON shape, backend aggregate health through its container
+(exact HTTP 200 and only `{"status":"UP"}`), PostgreSQL through the existing container
 environment, the four application containers, Docker, cloudflared, tailscaled,
 cloudflared HA connections, the primary `enp2s0` route, and recent
 NetworkManager disconnects. It is dependency monitoring, not an authenticated

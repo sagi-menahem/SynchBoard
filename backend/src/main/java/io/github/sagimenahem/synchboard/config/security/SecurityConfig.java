@@ -2,6 +2,7 @@ package io.github.sagimenahem.synchboard.config.security;
 
 import static io.github.sagimenahem.synchboard.constants.ApiConstants.API_AUTH_PATH_PATTERN;
 import static io.github.sagimenahem.synchboard.constants.ApiConstants.API_USER_PATH_PATTERN;
+import static io.github.sagimenahem.synchboard.constants.ApiConstants.HEALTH_PATH;
 import static io.github.sagimenahem.synchboard.constants.ApiConstants.IMAGES_PATH_PATTERN;
 import static io.github.sagimenahem.synchboard.constants.WebSocketConstants.WEBSOCKET_ENDPOINT_WITH_SUBPATHS;
 
@@ -65,6 +66,8 @@ public class SecurityConfig {
             .headers((headers) -> headers.disable())
             .authorizeHttpRequests((auth) ->
                 auth
+                    .requestMatchers(HttpMethod.GET, HEALTH_PATH)
+                    .permitAll()
                     .requestMatchers(API_AUTH_PATH_PATTERN)
                     .permitAll()
                     .requestMatchers(WEBSOCKET_ENDPOINT_WITH_SUBPATHS)

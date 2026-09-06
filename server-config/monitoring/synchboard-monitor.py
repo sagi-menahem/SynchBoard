@@ -227,6 +227,24 @@ def check_network_manager_disconnects() -> Check:
     return Check(not disconnected, "recent_networkmanager_disconnect" if disconnected else None)
 
 
+def check_backend_health() -> Check:
+    ok, output = command([
+        "docker", "exec", "synchboard-backend", "curl", "--silent", "--show-error",
+        "--max-time", "4", "--write-out", "\n%{http_code}",
+        "http://localhost:8080/actuator/health",
+    ])
+    if not ok:
+        return Check(False, output)
+    body, _, status = output.rpartition("\n")
+    if status != "200":
+        return Check(False, "backend_health_not_200")
+    try:
+        healthy = json.loads(body) == {"status": "UP"}
+    except (ValueError, TypeError):
+        healthy = False
+    return Check(healthy, None if healthy else "backend_health_not_up_or_exposes_details")
+
+
 def check_backup() -> Check:
     if not BACKUP_CONFIG.exists():
         return Check(True)
@@ -249,6 +267,7 @@ def run_checks() -> dict[str, Check]:
     checks: dict[str, Callable[[], Check]] = {
         "frontend": check_frontend,
         "featureConfig": check_feature_config,
+        "backendHealth": check_backend_health,
         "database": check_database,
         "containers": check_containers,
         "cloudflared": lambda: check_service("cloudflared"),
