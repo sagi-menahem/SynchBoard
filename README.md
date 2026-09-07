@@ -1,264 +1,88 @@
-﻿<div align="center">
-  <img src="assets/logo.png" alt="SynchBoard Logo" width="120"/>
-  <h1>SynchBoard</h1>
-  <p><strong>Real-time Collaborative Whiteboard</strong></p>
-  <p>A production-ready full-stack application featuring WebSocket-powered real-time synchronization, JWT authentication, and seamless team collaboration.</p>
+![SynchBoard — real-time collaborative whiteboard](assets/brand/banner.svg)
 
-  <a href="https://synchboard.com">
-    <img src="https://img.shields.io/badge/Live_Demo-synchboard.com-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Live Demo">
-  </a>
+# SynchBoard
 
-  <br/>
+SynchBoard is a real-time collaborative whiteboard and chat application for teams that need to draw, discuss, and manage shared boards in one place. It is my Computer Science final project, built end to end as a public-code project.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/sagi-menahem/SynchBoard?style=flat-square)](https://github.com/sagi-menahem/SynchBoard/stargazers)
-
-</div>
-
----
-
-<div align="center">
-
-![Java](https://img.shields.io/badge/Java_25-ED8B00?style=flat-square&logo=openjdk&logoColor=white)
-![Spring Boot](https://img.shields.io/badge/Spring_Boot_4.0-6DB33F?style=flat-square&logo=springboot&logoColor=white)
-![React](https://img.shields.io/badge/React_19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript_6.0-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL_17-4169E1?style=flat-square&logo=postgresql&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
-
-</div>
-
----
-
-## About
-
-My Computer-Science degree final project, built end-to-end as a single engineer — every schema, WebSocket flow, and architectural decision was designed and reviewed by me.
-
----
+**Project type:** academic final project · **Role:** sole engineer · **Source:** public code in this repository · [Live site](https://synchboard.com)
 
 ## Preview
 
-<div align="center">
-  <img src="assets/preview.png" alt="SynchBoard - Collaborative Whiteboard" />
-</div>
+<p align="center">
+  <img src="assets/preview.png" alt="SynchBoard collaborative whiteboard workspace" width="80%" />
+</p>
 
----
+## Problem and solution
 
-## Features
+Visual collaboration tools need more than drawing primitives. They need shared state, board access rules, a way to recover from interrupted connections, and interfaces that remain useful across languages and screen sizes. SynchBoard combines a React workspace with a Spring Boot backend so collaborators can create boards, invite teammates, draw together, and keep an activity history.
 
-### Real-time Collaboration
+The canvas includes freehand drawing, shapes, text, lines, recoloring, downloads, and per-user undo/redo. Boards have role-based membership and settings, while workspace chat and drawing changes use WebSocket/STOMP messaging for live synchronization.
 
-- WebSocket/STOMP synchronization via ActiveMQ Artemis
-- Optimistic updates with automatic rollback
-- Exponential backoff reconnection strategy
-- Offline message queue processing
+## Product highlights
 
-### Drawing Tools
+- Real-time canvas and chat updates over WebSocket/STOMP, with reconnection and queued-message handling.
+- Drawing tools for freehand strokes, erasing, shapes, lines, text, colors, and image export.
+- Board creation, sharing, member roles, invitations, and configurable canvas settings.
+- JWT authentication, optional Google OAuth2, email verification, password reset, and server-side message sanitization.
+- English and Hebrew RTL interfaces, dark and light themes, and responsive layouts.
 
-- Freehand brush & eraser
-- Shapes: rectangle, square, circle, triangle, pentagon, hexagon, star
-- Lines: solid, dotted, arrow
-- Text boxes with customizable fonts
-- Color picker & recolor tool
-- Canvas download functionality
+<p align="center">
+  <img src="assets/screenshots/workspace-en-dark.jpg" alt="SynchBoard English dark workspace" width="46%" />
+  <img src="assets/screenshots/workspace-he-light.jpg" alt="SynchBoard Hebrew light workspace" width="46%" />
+</p>
 
-### Board Management
+## Engineering decisions
 
-- Create, share, and manage boards
-- Role-based permissions (Admin/Member)
-- Invite members via email
-- Customizable canvas settings (size, background)
+The backend keeps HTTP authentication and WebSocket authentication aligned so board permissions apply regardless of transport. Board operations pass through existing access services, and the application uses JWT for signed-in API flows with OAuth2 as an optional login path.
 
-### Authentication & Security
+Real-time behavior is designed around recoverable delivery. The frontend optimistically updates the UI, can roll changes back when needed, and reconnects with backoff. ActiveMQ Artemis brokers STOMP traffic while PostgreSQL stores the durable application state.
 
-- JWT-based authentication
-- Google OAuth2 integration
-- Email verification with Gmail REST API
-- Password reset functionality
-- XSS protection & message sanitization
+The monorepo keeps the React/Vite frontend and Spring Boot backend separate while offering root-level commands for common checks. Docker Compose describes the supporting infrastructure and production layout; deeper setup and architecture documents live in [`docs/`](docs/).
 
-### User Experience
+## Stack
 
-- Light/Dark theme support
-- Internationalization (English & Hebrew RTL)
-- Fully responsive design (desktop, tablet & mobile)
-- Full undo/redo history per user
-- Persistent user preferences
+Java 25, Spring Boot 4.0.6, Spring Security, JPA/Hibernate, Flyway, PostgreSQL, ActiveMQ Artemis, React 19, TypeScript, Vite, SCSS, WebSocket/STOMP, Docker, and Nginx.
 
-### Developer Experience
+## Requirements
 
-- Docker Compose orchestration
-- Production-ready deployment scripts
-- Swagger/OpenAPI documentation
-- Multi-stage Docker builds
-- Comprehensive type safety
+- Node.js 20+ and npm 9+ (the repository currently pins Node 24.18.0 through Volta).
+- JDK 25 with `JAVA_HOME` set to the JDK.
+- Docker and Docker Compose for the local PostgreSQL and ActiveMQ services, or compatible local services configured through the example environment files.
 
----
-
-## Screenshots
-
-<div align="center">
-
-### Theme & Language Support
-
-|                                    English - Dark                                     |                                     English - Light                                     |
-| :-----------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
-| <img src="assets/screenshots/workspace-en-dark.jpg" alt="Workspace - English Dark" /> | <img src="assets/screenshots/workspace-en-light.jpg" alt="Workspace - English Light" /> |
-
-|                                 Hebrew (RTL) - Dark                                  |                                  Hebrew (RTL) - Light                                  |
-| :----------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------: |
-| <img src="assets/screenshots/workspace-he-dark.jpg" alt="Workspace - Hebrew Dark" /> | <img src="assets/screenshots/workspace-he-light.jpg" alt="Workspace - Hebrew Light" /> |
-
-### Application Pages
-
-**Board List**
-
-<img src="assets/screenshots/board-list.jpg" alt="Board List" />
-
-**Board Settings**
-
-<img src="assets/screenshots/board-settings.jpg" alt="Board Settings" />
-
-**User Settings**
-
-<img src="assets/screenshots/user-settings.jpg" alt="User Settings" />
-
-**Authentication**
-
-<img src="assets/screenshots/auth.jpg" alt="Authentication" />
-
-### Mobile Experience
-
-|                                    Board List - Grid                                     |                                  Board List - List                                  |
-| :--------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------: |
-| <img src="assets/screenshots/mobile-board-list-grid.jpg" alt="Mobile Board List Grid" /> | <img src="assets/screenshots/mobile-board-list-list.jpg" alt="Mobile Board List" /> |
-
-|                                 Canvas                                 |                                Chat                                |
-| :--------------------------------------------------------------------: | :----------------------------------------------------------------: |
-| <img src="assets/screenshots/mobile-canvas.jpg" alt="Mobile Canvas" /> | <img src="assets/screenshots/mobile-chat.jpg" alt="Mobile Chat" /> |
-
-</div>
-
----
-
-## Architecture
-
-<div align="center">
-
-![System Architecture Dark](assets/architecture-dark.svg#gh-dark-mode-only)
-![System Architecture Light](assets/architecture-light.svg#gh-light-mode-only)
-
-</div>
-
-<div align="center">
-
-**Traffic Flow:**
-
-1. HTTPS requests terminate at host Nginx with SSL/TLS
-2. Frontend Nginx serves static assets and proxies API/WebSocket
-3. Spring Boot handles business logic with JWT validation
-4. Real-time updates broadcast via ActiveMQ STOMP relay to subscribed clients
-
-</div>
-
----
-
-## Tech Stack
-
-| Layer              | Technologies                                                  |
-| :----------------- | :------------------------------------------------------------ |
-| **Frontend**       | React 19, TypeScript 6.0, Vite 8, SCSS Modules, Framer Motion |
-| **Backend**        | Java 25, Spring Boot 4.0, Spring Security, Spring WebSocket   |
-| **Database**       | PostgreSQL 17, Spring Data JPA                                |
-| **Messaging**      | ActiveMQ Artemis, STOMP Protocol                              |
-| **Infrastructure** | Docker, Nginx, Let's Encrypt SSL                              |
-| **Authentication** | JWT, OAuth2 (Google), Gmail REST API                          |
-
----
-
-## Prerequisites
-
-- **Docker** (recommended) - [Install Docker](https://docs.docker.com/get-docker/)
-- Or for local development:
-  - Node.js >= 20.0.0
-  - Java 25+
-  - PostgreSQL 17
-  - ActiveMQ Artemis
-
----
-
-## Quick Start
-
-### Using Docker (Recommended)
+## Quick start
 
 ```bash
-# Clone the repository
-git clone https://github.com/sagi-menahem/SynchBoard.git
-cd SynchBoard
-
-# Copy environment template
 cp .env.example .env
-
-# Start all services
-docker-compose up --build
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+npm run install:all
+docker compose up -d postgres activemq
+npm run dev:backend
 ```
 
-**Access Points:**
-
-- Frontend: http://localhost
-- Backend API: http://localhost:8080
-- ActiveMQ Console: http://localhost:8161 (admin/admin)
-
-### Local Development
+In a second terminal:
 
 ```bash
-# Start infrastructure only
-docker-compose up -d postgres activemq
-
-# Backend (from backend/)
-gradlew.bat bootRun   # Windows
-./gradlew bootRun     # Linux/Mac
-
-# Frontend (from frontend/)
-npm install && npm run dev
+npm run dev:frontend
 ```
 
----
+Open `http://localhost:5173`. The frontend reads its API and WebSocket endpoints from `frontend/.env`. Configure optional OAuth and email features through the named variables in the example files; do not commit local `.env` files.
 
-## Documentation
+## Test and build
 
-| Document                                                 | Description                                  |
-| :------------------------------------------------------- | :------------------------------------------- |
-| [Installation Guide](docs/INSTALLATION.md)               | Local development & production deployment    |
-| [API Documentation](docs/API_DOCUMENTATION.md)           | REST API reference with examples             |
-| [WebSocket Architecture](docs/WEBSOCKET_ARCHITECTURE.md) | Real-time communication & STOMP protocol     |
-| [Authentication](docs/AUTHENTICATION.md)                 | JWT, OAuth2, and security implementation     |
-| [Canvas Architecture](docs/CANVAS_ARCHITECTURE.md)       | Drawing system & object management           |
-| [Database Schema](docs/DATABASE_SCHEMA.md)               | Entity relationships & data model            |
-| [Docker Infrastructure](docs/DOCKER_INFRASTRUCTURE.md)   | Container setup & orchestration              |
-| [Nginx Configuration](docs/NGINX_CONFIGURATION.md)       | Reverse proxy & SSL configuration            |
-| [Security](docs/SECURITY.md)                             | Security measures & best practices           |
-| [Error Handling](docs/ERROR_HANDLING.md)                 | Exception handling & error responses         |
-| [Email Service](docs/EMAIL_SERVICE.md)                   | Gmail REST API integration & email templates |
-| [File Storage](docs/FILE_STORAGE.md)                     | Image uploads & file management              |
-| [History Management](docs/HISTORY_MANAGEMENT.md)         | Undo/redo system implementation              |
-| [Performance](docs/PERFORMANCE.md)                       | Optimization strategies & caching            |
-| [Contributing](docs/CONTRIBUTING.md)                     | Contribution guidelines                      |
+```bash
+npm run check          # frontend lint, typecheck, and formatting check
+npm test               # frontend Vitest and backend JUnit suites
+npm run build:frontend
+npm run build:backend
+```
 
----
+Useful references: [installation and deployment](docs/INSTALLATION.md), [API documentation](docs/API_DOCUMENTATION.md), [canvas architecture](docs/CANVAS_ARCHITECTURE.md), [WebSocket architecture](docs/WEBSOCKET_ARCHITECTURE.md), and [security notes](docs/SECURITY.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+Released under the [MIT License](LICENSE).
 
 ---
 
-<div align="center">
-
-**Built by Sagi Menahem**
-
-[![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github&logoColor=white)](https://github.com/sagi-menahem)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat-square&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sagi-menahem/)
-[![Portfolio](https://img.shields.io/badge/Portfolio-0D2440?style=flat-square&logo=googlechrome&logoColor=white)](https://sagimenahem.tech)
-
-</div>
+Built by **[Sagi Menahem](https://www.sagimenahem.tech/)** · [LinkedIn](https://www.linkedin.com/in/sagi-menahem/)
