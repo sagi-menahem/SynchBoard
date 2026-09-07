@@ -1,4 +1,4 @@
-![SynchBoard — real-time collaborative whiteboard](assets/brand/banner.svg)
+![SynchBoard — real-time collaborative whiteboard](assets/brand/banner.png)
 
 # SynchBoard
 
