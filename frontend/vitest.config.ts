@@ -13,6 +13,10 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     css: false,
+    // Bound local Windows forks (28 threads here; the default spawns ~27) so
+    // suites in parallel sessions cannot starve the machine. Linux CI keeps the
+    // runner default.
+    maxWorkers: process.platform === 'win32' ? 8 : undefined,
     coverage: {
       provider: 'v8',
       reportsDirectory: './coverage',
