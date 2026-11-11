@@ -85,4 +85,4 @@ Released under the [MIT License](LICENSE).
 
 ---
 
-Built by **[Sagi Menahem](https://www.sagimenahem.tech/)** · [LinkedIn](https://www.linkedin.com/in/sagi-menahem/)
+Built by **[Sagi Menahem](https://www.sagimenahem.com/)** · [LinkedIn](https://www.linkedin.com/in/sagi-menahem/)

@@ -34,7 +34,7 @@ const FooterSection: React.FC<FooterSectionProps> = ({ onGetStarted }) => {
   ];
 
   const socialLinks = [
-    { icon: Globe, href: 'https://www.sagimenahem.tech/', label: 'Portfolio' },
+    { icon: Globe, href: 'https://www.sagimenahem.com/', label: 'Portfolio' },
     { icon: LinkedInLogo, href: 'https://linkedin.com', label: 'LinkedIn' },
     { icon: GitHubLogo, href: GITHUB_URL, label: 'GitHub' },
     { icon: Mail, href: 'mailto:sagia1997@gmail.com', label: 'Email' },
