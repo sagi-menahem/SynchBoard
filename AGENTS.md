@@ -93,8 +93,9 @@ enough. The Gradle scripts fail early with instructions if it is unset.
   broker credentials.
 - Secrets live only in `.env` (gitignored). `.env.example` lists names, never
   values.
-- Commit + GitHub operations can run freely. Only `git push` requires explicit
-  approval. Never force-push or push to `main` without approval.
+- Commit + GitHub operations can run freely. `git push` goes through the `push-gate`
+  skill; the ask-before-push hook alone decides whether Sagi sees a dialog, so never
+  announce or promise one yourself. Never force-push.
 
 ## Verification
 
