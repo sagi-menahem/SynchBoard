@@ -13,6 +13,35 @@
       "Bash(git push --force-with-lease)",
       "Bash(git push --force-with-lease *)"
     ],
-    "ask": ["Bash(git push)", "Bash(git push *)"]
+    "ask": [
+      "Bash(git push)",
+      "Bash(git push *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = \"true\" ]; then node \"$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-install.mjs\"; fi",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Monitor|mcp__github__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = \"true\" ]; then node \"$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-push-guard.mjs\" || exit 2; fi",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
   }
 }
