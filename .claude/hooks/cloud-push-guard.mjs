@@ -1,7 +1,7 @@
-// cloud-kit: v4 (source: ai-dev-environment, claude/cloud)
+// cloud-kit: v5 (source: ai-dev-environment, claude/cloud)
 // PreToolUse hook, active only in Claude Code cloud sessions: block anything that would
-// update the default branch (every push to it is a production deploy), and the connector tools
-// that reach production or people without a push. Feature branches stay pushable.
+// update the default branch (every push to it is a production deploy), GitHub API writes, and the
+// connector tools that write to anything hosted or reach people. Feature branches stay pushable.
 // Exit 0 = no opinion, exit 2 = block (stderr is shown to Claude).
 //
 // This is a guardrail against an honest mistake, not a security boundary: a script file
@@ -334,24 +334,168 @@ function checkGit(args, state, depth) {
   }
 }
 
+// The GitHub API reaches the default branch without any git push (the cloud proxy adds the real
+// credential), so every write is denied except opening a pull request from a claude/ branch and
+// commenting on one.
+const GITHUB_API = /\b(api|uploads)\.github\.com\b/i;
+const PR_PATH = /^repos\/[^/]+\/[^/]+\/pulls$/;
+const COMMENT_PATH =
+  /^repos\/[^/]+\/[^/]+\/(issues\/[^/]+\/comments|pulls\/[^/]+\/comments(\/[^/]+\/replies)?)$/;
+const CLAUDE_HEAD = /^([\w.-]+:)?claude\//;
+const READ_METHOD = /^(GET|HEAD|OPTIONS)$/;
+
+function checkApiWrite(method, url, heads) {
+  const route = url
+    .replace(/^(https?:\/\/)?(api|uploads)\.github\.com(:443)?/i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (method === 'POST' && !route.includes('..')) {
+    if (COMMENT_PATH.test(route)) return;
+    if (PR_PATH.test(route) && heads.length && heads.every((h) => CLAUDE_HEAD.test(h))) return;
+  }
+  deny(
+    'a GitHub API write. Only opening a pull request from a claude/ branch ' +
+      '(gh api repos/{owner}/{repo}/pulls -f head=claude/<topic> -f base=... -f title=...) ' +
+      'and commenting on it are allowed'
+  );
+}
+
+// `gh` flags whose value is the next word.
+const GH_REPO_FLAGS = new Set(['-R', '--repo', '--hostname']);
+const GH_API_FLAGS = new Set([
+  ...GH_REPO_FLAGS,
+  '-X', '--method', '-f', '-F', '--field', '--raw-field', '--input', '-H', '--header',
+  '-q', '--jq', '-t', '--template', '--cache', '-p', '--preview',
+]);
+
+/** The words that are neither a flag nor a flag's value. */
+function positionals(args, valued) {
+  const found = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (valued.has(args[i])) i += 1;
+    else if (!args[i].startsWith('-')) found.push(args[i]);
+  }
+  return found;
+}
+
 /** `gh` can move branches or start a deploy, without any git push. */
 function checkGh(args) {
-  const [group, action] = args.filter((a) => !a.startsWith('-'));
+  const [group, action] = positionals(args, GH_REPO_FLAGS);
   if (group === 'pr' && action === 'merge')
     deny('merging a pull request updates the default branch');
   if (group === 'workflow' && action === 'run') deny('a workflow run can deploy');
   if (group === 'repo' && /^(sync|edit|rename|archive|delete)$/.test(action ?? ''))
     deny(`gh repo ${action} changes the repository itself`);
-  if (args[0] !== 'api') return;
-  const method = args.join(' ').match(/(?:^| )(?:-X ?|--method[ =])([A-Za-z]+)/)?.[1];
-  const writes = method
-    ? method.toUpperCase() !== 'GET'
-    : args.some((a) => /^(-f|-F|--field|--raw-field|--input)/.test(a));
-  if (
-    writes &&
-    args.some((a) => /git\/refs|\/merges?\b|merge-upstream|\/contents\/|graphql|\/dispatches|\/rename|\/protection|\/rulesets/.test(a))
-  ) {
-    deny('this API call can write to the default branch or start a deploy. Push a feature branch and open a pull request');
+  if (/^(secret|variable)$/.test(group ?? '') && /^(set|delete|remove)$/.test(action ?? ''))
+    deny(`gh ${group} ${action} changes the repository's settings`);
+  if (group === 'release' && /^(create|edit|delete|upload)$/.test(action ?? ''))
+    deny(`gh release ${action} publishes outside this branch`);
+  if (group !== 'api') return;
+
+  let method = null;
+  let input = false;
+  const fields = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    let m;
+    if (a === '-X' || a === '--method') method = args[++i] ?? '';
+    else if ((m = /^(?:-X=?|--method=)(.+)$/.exec(a))) method = m[1];
+    else if (['-f', '-F', '--field', '--raw-field'].includes(a)) fields.push(args[++i] ?? '');
+    else if ((m = /^(?:-[fF]|--field=|--raw-field=)(.+)$/.exec(a))) fields.push(m[1]);
+    else if (a === '--input' || a.startsWith('--input=')) input = true;
+  }
+  method = method?.toUpperCase() ?? (fields.length || input ? 'POST' : 'GET');
+  if (READ_METHOD.test(method)) return;
+  const route = positionals(args, GH_API_FLAGS)[1] ?? '';
+  // With --input the body comes from a file, so the head branch cannot be checked.
+  const heads = input ? [] : fields.filter((f) => f.startsWith('head=')).map((f) => f.slice(5));
+  checkApiWrite(method, route, heads);
+}
+
+// curl's one-letter options that take a value.
+const CURL_VALUED = 'AbcCdDeEFhHKmoPQrtTuUwxXyYz';
+
+function checkCurl(args, source) {
+  let method = null;
+  let body = false;
+  let upload = false;
+  let asGet = false;
+  const data = [];
+  const words = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const flag = eq < 0 ? a : a.slice(0, eq);
+      const value = () => (eq < 0 ? (args[++i] ?? '') : a.slice(eq + 1));
+      if (flag === '--request') method = value();
+      else if (/^--(data(-raw|-binary|-urlencode|-ascii)?|json|form|form-string)$/.test(flag)) {
+        body = true;
+        data.push(value());
+      } else if (flag === '--upload-file') {
+        upload = true;
+        value();
+      } else if (flag === '--get' || flag === '--head') asGet = true;
+      else if (flag === '--url') words.push(value());
+      else if (flag === '--header' || flag === '--output') value();
+    } else if (a.startsWith('-') && a.length > 1) {
+      for (let j = 1; j < a.length; j += 1) {
+        const c = a[j];
+        if (c === 'G' || c === 'I') asGet = true;
+        if (!CURL_VALUED.includes(c)) continue;
+        const value = a.slice(j + 1) || (args[++i] ?? '');
+        if (c === 'X') method = value;
+        if (c === 'T') upload = true;
+        if (c === 'd' || c === 'F') {
+          body = true;
+          data.push(value);
+        }
+        break;
+      }
+    } else words.push(a);
+  }
+  method = method?.toUpperCase() ?? (upload ? 'PUT' : body && !asGet ? 'POST' : 'GET');
+  if (READ_METHOD.test(method)) return;
+  const heads = data.flatMap((d) => [...d.matchAll(/"head"\s*:\s*"([^"]*)"/g)].map((m) => m[1]));
+  for (const word of words) {
+    // A URL held in a variable counts when the command names the API anywhere.
+    if (GITHUB_API.test(word) || (word.startsWith('$') && GITHUB_API.test(source)))
+      checkApiWrite(method, word, heads);
+  }
+}
+
+function checkWget(args, source) {
+  const writes = args.some(
+    (a, i) =>
+      /^--(post-data|post-file|body-data|body-file)(=|$)/.test(a) ||
+      (/^--method=/.test(a) && !READ_METHOD.test(a.slice(9).toUpperCase())) ||
+      (a === '--method' && !READ_METHOD.test((args[i + 1] ?? '').toUpperCase()))
+  );
+  if (writes && GITHUB_API.test(source)) checkApiWrite('', '', []);
+}
+
+// Inline code (node -e, python -c, a heredoc) cannot be checked for its target, so any write is denied.
+const INTERPRETERS = /^(node|nodejs|deno|bun|python[\d.]*|ruby|perl)$/;
+const CODE_NAMES_GITHUB =
+  /\b(api|uploads)\.github\.com\b|\bgh\s+api\b|['"]gh['"]\s*,\s*\[?\s*['"]api['"]/i;
+const CODE_WRITES = [
+  /\bmethod['"]?\s*[:=]\s*['"`](post|put|patch|delete)\b/i,
+  /\.(post|put|patch|delete)\s*\(/i,
+  /\brequest\(\s*['"](post|put|patch|delete)['"]/i,
+  /\burlopen\([^()]*,\s*(data\s*=|b['"])/,
+  /\bRequest\([^)]*\bdata\s*=/,
+  /\bbody\s*:/,
+  /(-X|--method)['"]?[\s,=]*['"]?(post|put|patch|delete)\b/i,
+  /(?<![\w-])(-d|-f|-F|--data[\w-]*|--field|--raw-field|--input|--form)(?![\w-])/,
+];
+
+function checkCode(args, source) {
+  let code = null;
+  if (args[0] === 'eval' || args.some((a) => /^-[a-zA-Z]*[ecp]$|^--(eval|print)(=|$)/.test(a)))
+    code = args.join(' ');
+  else if (source.includes('<<')) code = source.slice(source.indexOf('<<'));
+  if (code && CODE_NAMES_GITHUB.test(code) && CODE_WRITES.some((p) => p.test(code))) {
+    deny('inline code that writes to the GitHub API. Use gh api for a pull request or a comment');
   }
 }
 
@@ -393,6 +537,15 @@ function checkCommand(source, state, depth = 0) {
         checkGh(rest);
         break;
       }
+      if (name === 'curl') {
+        checkCurl(rest, source);
+        break;
+      }
+      if (name === 'wget') {
+        checkWget(rest, source);
+        break;
+      }
+      if (INTERPRETERS.test(name)) checkCode(rest, source);
       if (name === 'vercel' || name === 'vc') {
         const target = rest.findIndex((w) => w === '--target');
         if (
@@ -447,24 +600,68 @@ const READ_SQL = /^\s*(select|with|explain|show|table|values)\b/i;
 const WRITE_SQL =
   /\b(insert|update|delete|merge|truncate|drop|alter|create|grant|revoke|call|do|copy|refresh|reindex|vacuum)\b/i;
 
+// In these connector families any tool that changes something is denied by its verb, so a new tool
+// is covered without a list. A connector added in claude.ai can show up as a bare id, so an id is
+// treated as one of them. Other servers only get the list above.
+const FAMILIES = /vercel|supabase|github|gmail|calendar|drive|aftertech/i;
+const OPAQUE_SERVER = /^[0-9a-f]{4,}-/i;
+const WRITE_VERBS = [
+  'create', 'update', 'edit', 'delete', 'remove', 'add', 'set', 'put', 'patch', 'pause', 'unpause',
+  'buy', 'transfer', 'promote', 'rollback', 'cancel', 'deploy', 'send', 'reply', 'forward', 'share',
+  'trash', 'untrash', 'move', 'respond', 'apply', 'execute', 'destroy', 'erase', 'purge', 'reset',
+  'replace', 'activate', 'deactivate', 'upsert', 'invalidate', 'assign', 'approve', 'merge',
+  'request', 'complete', 'run', 'trigger', 'rename', 'restore', 'rebase', 'archive', 'revoke',
+  'rotate', 'upload', 'import', 'register', 'renew', 'attach', 'detach', 'connect', 'disconnect',
+  'enable', 'disable', 'publish', 'start', 'stop', 'dispatch', 'write', 'push', 'fork', 'copy',
+  'insert', 'label', 'unlabel', 'mark', 'submit', 'dismiss', 'change', 'modify', 'bulk', 'batch',
+].join('|');
+// What a cloud session needs: a draft (nothing is sent), a pull request and comments on it.
+const ALLOWED_WRITES =
+  /^(create_draft|update_draft|create_pull_request|add_\w*comment\w*|pull_request_review_write)$/;
+// GitHub's own file and branch tools; the branch is checked separately.
+const BRANCH_WRITES = /^(push_files|create_or_update_file|delete_file|update_ref)$/;
+const SQL_TOOL = /^(execute|run|query)_\w*(sql|query|transaction|statement)\w*$/;
+
+function sqlOf(input) {
+  const keys = ['query', 'sql', 'statement', 'queries', 'statements'];
+  return keys
+    .flatMap((k) => input[k] ?? [])
+    .map((part) => (typeof part === 'string' ? part : (part?.query ?? part?.sql ?? 'unreadable')))
+    .join(';\n');
+}
+
 function checkMcp(tool, input, cwd) {
-  const action = tool.slice(tool.lastIndexOf('__') + 2);
+  const cut = tool.lastIndexOf('__');
+  const server = tool.slice('mcp__'.length, cut);
+  const action = tool.slice(cut + 2).toLowerCase();
   for (const [pattern, reason] of CONNECTOR_DENY) if (pattern.test(action)) deny(reason);
-  if (/^(execute_sql|run_sql|query_sql)$/.test(action)) {
-    const sql = String(input.query ?? input.sql ?? '')
+  if (SQL_TOOL.test(action)) {
+    const sql = sqlOf(input)
       .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')
       .replace(/'(?:[^']|'')*'/g, "''");
     if (!READ_SQL.test(sql) || WRITE_SQL.test(sql)) deny('it writes to a live database');
+    return;
   }
-  if (!tool.startsWith('mcp__github__')) return;
-  if (/merge_pull_request|auto_merge/.test(action))
-    deny('merging a pull request updates the default branch');
-  if (/run_workflow|run_trigger|dispatch/.test(action)) deny('a workflow run can deploy');
-  if (!/(push_files|create_or_update_file|delete_file|update_ref)/.test(action)) return;
-  const branch = String(input.branch ?? input.ref ?? '');
-  if (!branch || isProtected(branch, protectedBranches(cwd))) {
-    deny('this writes to the default branch. Use a feature branch');
+  const github = /github/i.test(server);
+  if (github) {
+    if (/merge_pull_request|auto_merge/.test(action))
+      deny('merging a pull request updates the default branch');
+    if (/run_workflow|run_trigger|dispatch/.test(action)) deny('a workflow run can deploy');
+    if (BRANCH_WRITES.test(action)) {
+      const branch = String(input.branch ?? input.ref ?? '');
+      if (!branch || isProtected(branch, protectedBranches(cwd)))
+        deny('this writes to the default branch. Use a feature branch');
+      return;
+    }
+    if (action === 'create_branch') return;
   }
+  const opaque = OPAQUE_SERVER.test(server);
+  if (!opaque && !FAMILIES.test(server)) return;
+  if (ALLOWED_WRITES.test(action)) return;
+  // A bare verb ("create", "update") on an unknown id is a docs tool, not one of the families.
+  const verb = new RegExp(`^(${WRITE_VERBS})${opaque ? '[_-]' : '([_-]|$)'}`);
+  if (verb.test(action) || /_write$/.test(action))
+    deny(`the connector tool ${action} changes something outside this repository`);
 }
 
 if (process.env.CLAUDE_CODE_REMOTE === 'true') {
