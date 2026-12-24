@@ -103,8 +103,8 @@ Before finishing meaningful changes, run the narrowest relevant checks.
 
 - For frontend work, run `npm run check` and `npm run test:frontend`.
 - For backend work, run `npm run build:backend` (which runs the tests).
-- For UI changes, verify the relevant flow in the Codex in-app Browser when
-  the dev server is running.
+- For UI changes, check the relevant flow with headless Playwright when the
+  dev server is running; a page Sagi will look at opens in his Chrome.
 - Production app with a live deployment; a server migration was performed on
   2026-06-02. Treat backend/deploy changes as production-affecting, and verify
   builds before declaring done.
