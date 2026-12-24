@@ -33,7 +33,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Monitor|mcp__github__.*",
+        "matcher": "Bash|Monitor|mcp__.*",
         "hooks": [
           {
             "type": "command",

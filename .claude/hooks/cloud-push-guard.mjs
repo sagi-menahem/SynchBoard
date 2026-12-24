@@ -1,7 +1,8 @@
-// cloud-kit: v2 (source: ai-dev-environment, claude/cloud)
+// cloud-kit: v3 (source: ai-dev-environment, claude/cloud)
 // PreToolUse hook, active only in Claude Code cloud sessions: block anything that would
-// update the default branch (every push to it is a production deploy). Feature branches
-// stay pushable. Exit 0 = no opinion, exit 2 = block (stderr is shown to Claude).
+// update the default branch (every push to it is a production deploy), and the connector tools
+// that reach production or people without a push. Feature branches stay pushable.
+// Exit 0 = no opinion, exit 2 = block (stderr is shown to Claude).
 //
 // This is a guardrail against an honest mistake, not a security boundary: a script file
 // or an alias built at run time can get around it. A GitHub ruleset is the real lock.
@@ -16,6 +17,9 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
 const PRINTERS = new Set(['echo', 'printf', 'grep', 'rg']);
 // A word holding any of these is decided at run time, so its value is unknown here.
 const DYNAMIC = /[$`*?[\]{}]/;
+
+// Git settings that send a named branch somewhere else.
+const REMAPS = /^(set=)?(push\.default=(upstream|tracking|matching)|remote\.[^=]*\.(push|mirror)=)/i;
 
 class Denied extends Error {}
 const deny = (reason) => {
@@ -175,7 +179,9 @@ function git(dir, ...args) {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 5000,
     }).trim();
-  } catch {
+  } catch (error) {
+    // "Not set" is an answer; a timeout on a busy machine is not, so it must not pass as one.
+    if (error.code === 'ETIMEDOUT' || error.signal) deny('git did not answer in time. Try again');
     return null;
   }
 }
@@ -226,6 +232,7 @@ function checkPush(args, state) {
   const remote = positional.shift() ?? remoteOption;
   if (deleting && positional.length === 0) deny('a delete without a branch name');
 
+  const setting = (key) => state.dir && git(state.dir, 'config', '--get', key);
   for (let i = 0; i < positional.length; i += 1) {
     const spec = positional[i].replace(/^\+/, '');
     if (spec === 'tag') {
@@ -238,6 +245,15 @@ function checkPush(args, state) {
     if (target === 'HEAD' || target === '@') target = implicitBranch(state);
     if (!target) deny(`cannot tell which branch "${spec}" updates`);
     if (isProtected(target, names)) deny(`it updates "${target}", the default branch`);
+    if (colon >= 0 || deleting) continue;
+    // A bare name is still mapped by git: push.default=upstream sends it to the branch it tracks.
+    if (setting(`remote.${remote || 'origin'}.push`)) {
+      deny('the remote has its own push mapping. Write it as <branch>:<branch>');
+    }
+    const merge = setting(`branch.${target.replace(/^(refs\/)?heads\//, '')}.merge`);
+    if (/^(upstream|tracking)$/.test(setting('push.default') ?? '') && merge && isProtected(merge, names)) {
+      deny(`"${target}" tracks the default branch. Write it as <branch>:<branch>`);
+    }
   }
   if (positional.length) return;
 
@@ -277,6 +293,7 @@ function checkGit(args, state, depth) {
     } else if (a === '-c' || a === '--config-env') {
       const setting = args[++i] ?? '';
       if (/^alias\./i.test(setting)) inlineAlias = true;
+      if (REMAPS.test(setting)) deny('this git setting changes which branch a push updates');
       if (/^(push|remote|branch)\./i.test(setting)) moved = true;
     } else if (/^--(git-dir|work-tree|namespace)/.test(a)) {
       moved = true;
@@ -301,6 +318,9 @@ function checkGit(args, state, depth) {
   ) {
     deny('defining a push alias');
   }
+  if (sub === 'config' && REMAPS.test(rest.filter((w) => !w.startsWith('-')).join('='))) {
+    deny('this git setting changes which branch a push updates');
+  }
   if (
     ['checkout', 'switch', 'symbolic-ref', 'branch', 'config', 'remote', 'worktree'].includes(sub)
   ) {
@@ -314,10 +334,14 @@ function checkGit(args, state, depth) {
   }
 }
 
-/** `gh` can move branches through the REST API, without any git push. */
+/** `gh` can move branches or start a deploy, without any git push. */
 function checkGh(args) {
-  if (args[0] === 'pr' && args[1] === 'merge')
+  const [group, action] = args.filter((a) => !a.startsWith('-'));
+  if (group === 'pr' && action === 'merge')
     deny('merging a pull request updates the default branch');
+  if (group === 'workflow' && action === 'run') deny('a workflow run can deploy');
+  if (group === 'repo' && /^(sync|edit|rename|archive|delete)$/.test(action ?? ''))
+    deny(`gh repo ${action} changes the repository itself`);
   if (args[0] !== 'api') return;
   const method = args.join(' ').match(/(?:^| )(?:-X ?|--method[ =])([A-Za-z]+)/)?.[1];
   const writes = method
@@ -325,9 +349,9 @@ function checkGh(args) {
     : args.some((a) => /^(-f|-F|--field|--raw-field|--input)/.test(a));
   if (
     writes &&
-    args.some((a) => /git\/refs|\/merges?\b|merge-upstream|\/contents\/|graphql/.test(a))
+    args.some((a) => /git\/refs|\/merges?\b|merge-upstream|\/contents\/|graphql|\/dispatches|\/rename|\/protection|\/rulesets/.test(a))
   ) {
-    deny('this API call writes to a branch. Push a feature branch and open a pull request');
+    deny('this API call can write to the default branch or start a deploy. Push a feature branch and open a pull request');
   }
 }
 
@@ -368,6 +392,11 @@ function checkCommand(source, state, depth = 0) {
         checkGh(rest);
         break;
       }
+      if (name === 'vercel' || name === 'vc') {
+        if (rest.some((w) => /^(--prod|--target=production|promote|rollback|alias)$/.test(w)))
+          deny('it changes what production serves');
+        break;
+      }
       if (SHELLS.has(name)) {
         const flag = rest.findIndex((w) => /^-[a-z]*c[a-z]*$/.test(w));
         if (flag >= 0 && rest[flag + 1] !== undefined) {
@@ -383,10 +412,33 @@ function checkCommand(source, state, depth = 0) {
   }
 }
 
-/** GitHub MCP tools that write to a branch directly. */
+// Connector tools a cloud session can call without asking, by the name after the last "__" (a
+// connector's own prefix changes between accounts).
+const CONNECTOR_DENY = [
+  [/^(create_deployment|request_promote|request_rollback|assign_alias)$/, 'it changes what production serves'],
+  [/^(approve_rolling_release_stage|complete_rolling_release)$/, 'it changes what production serves'],
+  [/^(apply_migration|deploy_edge_function|merge_branch|reset_branch)$/, 'it writes to a live database'],
+  [/^(send_message|send_draft|reply|forward)$/, 'it sends a message in the owner’s name'],
+  [/^(delete|remove)_(project|deployment|domain|project_domain|branch|record)$/, 'it deletes something hosted'],
+];
+const READ_SQL = /^\s*(select|with|explain|show|table|values)\b/i;
+const WRITE_SQL =
+  /\b(insert|update|delete|merge|truncate|drop|alter|create|grant|revoke|call|do|copy|refresh|reindex|vacuum)\b/i;
+
 function checkMcp(tool, input, cwd) {
-  if (/merge_pull_request/.test(tool)) deny('merging a pull request updates the default branch');
-  if (!/(push_files|create_or_update_file|delete_file|update_ref)/.test(tool)) return;
+  const action = tool.slice(tool.lastIndexOf('__') + 2);
+  for (const [pattern, reason] of CONNECTOR_DENY) if (pattern.test(action)) deny(reason);
+  if (/^(execute_sql|run_sql|query_sql)$/.test(action)) {
+    const sql = String(input.query ?? input.sql ?? '')
+      .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/'(?:[^']|'')*'/g, "''");
+    if (!READ_SQL.test(sql) || WRITE_SQL.test(sql)) deny('it writes to a live database');
+  }
+  if (!tool.startsWith('mcp__github__')) return;
+  if (/merge_pull_request|auto_merge/.test(action))
+    deny('merging a pull request updates the default branch');
+  if (/run_workflow|run_trigger|dispatch/.test(action)) deny('a workflow run can deploy');
+  if (!/(push_files|create_or_update_file|delete_file|update_ref)/.test(action)) return;
   const branch = String(input.branch ?? input.ref ?? '');
   if (!branch || isProtected(branch, protectedBranches(cwd))) {
     deny('this writes to the default branch. Use a feature branch');
@@ -405,7 +457,7 @@ if (process.env.CLAUDE_CODE_REMOTE === 'true') {
     const reason = error instanceof Denied ? error.message : `guard error: ${error.message}`;
     process.stderr.write(
       `Blocked in cloud sessions: ${reason}. ` +
-        'Push a claude/<topic> branch and open a pull request; the owner approves production.\n'
+        'Push a claude/<topic> branch and open a pull request; the owner does the rest from his PC.\n'
     );
     process.exit(2);
   }
