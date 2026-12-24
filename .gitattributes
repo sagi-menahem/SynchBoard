@@ -3,7 +3,7 @@
 # ===================================================================
 
 # Auto-detect text files and normalize line endings to LF on commit
-* text=auto
+* text=auto eol=lf
 
 # ===================================================================
 # Backend - Java/Gradle Files
