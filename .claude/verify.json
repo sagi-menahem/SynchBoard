@@ -1,5 +1,5 @@
 {
-  "command": "npm run check",
+  "command": "npm run check && npm run test:frontend",
   "fast": "npm run typecheck && npm run lint",
   "minIntervalMs": 600000,
   "timeoutMs": 300000
