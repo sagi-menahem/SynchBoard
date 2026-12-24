@@ -1,4 +1,4 @@
-// cloud-kit: v3 (source: ai-dev-environment, claude/cloud)
+// cloud-kit: v4 (source: ai-dev-environment, claude/cloud)
 // SessionStart hook: install npm dependencies in Claude Code cloud sessions only.
 // Covers the repo root and its direct subfolders that hold a package-lock.json. Skips a folder
 // whose lockfile is unchanged since its last successful install, so a resumed session does not

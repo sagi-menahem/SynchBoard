@@ -1,4 +1,4 @@
-// cloud-kit: v3 (source: ai-dev-environment, claude/cloud)
+// cloud-kit: v4 (source: ai-dev-environment, claude/cloud)
 // PreToolUse hook, active only in Claude Code cloud sessions: block anything that would
 // update the default branch (every push to it is a production deploy), and the connector tools
 // that reach production or people without a push. Feature branches stay pushable.
@@ -379,7 +379,8 @@ function checkCommand(source, state, depth = 0) {
     }
     // Look for git/gh anywhere, so wrappers (timeout, env, sudo, xargs) do not hide them.
     for (let i = start; i < words.length; i += 1) {
-      const name = path.posix.basename(words[i]).replace(/\.exe$/i, '');
+      // `npx vercel@latest` and `npx supabase@2` are the same programs with a version glued on
+      const name = path.posix.basename(words[i]).replace(/\.(exe|cmd)$/i, '').replace(/(?<=.)@[\w.^~-]+$/, '');
       const rest = words.slice(i + 1);
       if (name === 'git') {
         if (words.slice(start, i).some((w) => path.posix.basename(w) === 'xargs')) {
@@ -393,8 +394,29 @@ function checkCommand(source, state, depth = 0) {
         break;
       }
       if (name === 'vercel' || name === 'vc') {
-        if (rest.some((w) => /^(--prod|--target=production|promote|rollback|alias)$/.test(w)))
+        const target = rest.findIndex((w) => w === '--target');
+        if (
+          rest.some((w) =>
+            /^(--prod(=.*)?|--target=(production|prod)|promote|rollback|redeploy|alias|rolling-release|rr)$/.test(w)
+          ) ||
+          (target >= 0 && /^(production|prod|\$.*)$/.test(rest[target + 1] ?? ''))
+        )
           deny('it changes what production serves');
+        break;
+      }
+      if (name === 'supabase') {
+        // A cloud session works against its own local database; `--local` is the only database it may write.
+        const [group, action] = rest.filter((w) => !w.startsWith('-'));
+        const hosted = !rest.includes('--local');
+        if (
+          (hosted && group === 'db' && /^(push|reset)$/.test(action ?? '') && (action === 'push' || rest.some((w) => /^--(linked|db-url)/.test(w)))) ||
+          (group === 'migration' && /^(up|down|repair)$/.test(action ?? '') && rest.some((w) => /^--(linked|db-url)/.test(w))) ||
+          (group === 'functions' && /^(deploy|delete)$/.test(action ?? '')) ||
+          (group === 'config' && action === 'push') ||
+          (group === 'secrets' && /^(set|unset)$/.test(action ?? '')) ||
+          (/^(projects|branches|domains|storage|postgres-config|backups)$/.test(group ?? '') && /^(delete|reset|rm|restore|create|update)$/.test(action ?? ''))
+        )
+          deny('it changes a hosted Supabase project');
         break;
       }
       if (SHELLS.has(name)) {
