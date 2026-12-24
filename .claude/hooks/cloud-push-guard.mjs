@@ -1,4 +1,4 @@
-// cloud-kit: v5 (source: ai-dev-environment, claude/cloud)
+// cloud-kit: v6 (source: ai-dev-environment, claude/cloud)
 // PreToolUse hook, active only in Claude Code cloud sessions: block anything that would
 // update the default branch (every push to it is a production deploy), GitHub API writes, and the
 // connector tools that write to anything hosted or reach people. Feature branches stay pushable.
@@ -278,6 +278,25 @@ function checkPush(args, state) {
   }
 }
 
+/** Can this subcommand change which branch a later `git push` updates? Plain reads cannot. */
+function movesBranch(sub, rest) {
+  if (['checkout', 'switch', 'symbolic-ref'].includes(sub)) return true;
+  const plain = rest.filter((w) => !w.startsWith('-'));
+  if (sub === 'branch') {
+    const read = /^(--show-current|--list|-l|-a|--all|-r|--remotes|-v|-vv|--verbose|--merged|--no-merged|--contains)$/;
+    return rest.length > 0 && !rest.some((w) => read.test(w));
+  }
+  if (sub === 'remote') return !(plain.length === 0 || /^(show|get-url)$/.test(plain[0]));
+  if (sub === 'worktree') return plain[0] !== 'list';
+  if (sub === 'config') {
+    if (rest.some((w) => /^(--get(-all|-regexp|-urlmatch)?|--list|-l)$/.test(w))) return false;
+    if (/^(get|list)$/.test(plain[0] ?? '')) return false;
+    const key = /^(set|unset)$/.test(plain[0] ?? '') ? plain[1] : plain[0];
+    return !/^(user|commit|gpg|color|pull|init|advice)\.|^core\.(autocrlf|eol|editor|pager|filemode)$/i.test(key ?? '');
+  }
+  return false;
+}
+
 /** A git invocation: global options, then the subcommand. */
 function checkGit(args, state, depth) {
   let dir = state.dir;
@@ -321,11 +340,17 @@ function checkGit(args, state, depth) {
   if (sub === 'config' && REMAPS.test(rest.filter((w) => !w.startsWith('-')).join('='))) {
     deny('this git setting changes which branch a push updates');
   }
-  if (
-    ['checkout', 'switch', 'symbolic-ref', 'branch', 'config', 'remote', 'worktree'].includes(sub)
-  ) {
-    state.moved = true;
+  if (movesBranch(sub, rest)) state.moved = true;
+  // Commands git itself runs: `rebase --exec "<cmd>"`, `submodule foreach "<cmd>"`.
+  if (sub === 'rebase') {
+    rest.forEach((w, at) => {
+      const inline = /^--exec=(.*)$/s.exec(w)?.[1];
+      if (inline !== undefined || w === '-x' || w === '--exec')
+        checkCommand(inline ?? rest[at + 1] ?? '', { ...here }, depth + 1);
+    });
   }
+  if (sub === 'submodule' && rest.includes('foreach'))
+    checkCommand(rest.slice(rest.indexOf('foreach') + 1).join(' '), { ...here }, depth + 1);
   const alias = dir && git(dir, 'config', '--get', `alias.${sub}`);
   if (alias && depth < 3) {
     if (alias.startsWith('!')) {
@@ -344,7 +369,7 @@ const COMMENT_PATH =
 const CLAUDE_HEAD = /^([\w.-]+:)?claude\//;
 const READ_METHOD = /^(GET|HEAD|OPTIONS)$/;
 
-function checkApiWrite(method, url, heads) {
+function checkApiWrite(method, url, heads, fields = null) {
   const route = url
     .replace(/^(https?:\/\/)?(api|uploads)\.github\.com(:443)?/i, '')
     .replace(/[?#].*$/, '')
@@ -353,6 +378,9 @@ function checkApiWrite(method, url, heads) {
     if (COMMENT_PATH.test(route)) return;
     if (PR_PATH.test(route) && heads.length && heads.every((h) => CLAUDE_HEAD.test(h))) return;
   }
+  // The title and text of a pull request, nothing else of it (not its base, not its state).
+  if (method === 'PATCH' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(route))
+    if (fields?.length && fields.every((f) => /^(title|body)=/.test(f))) return;
   deny(
     'a GitHub API write. Only opening a pull request from a claude/ branch ' +
       '(gh api repos/{owner}/{repo}/pulls -f head=claude/<topic> -f base=... -f title=...) ' +
@@ -383,7 +411,10 @@ function checkGh(args) {
   const [group, action] = positionals(args, GH_REPO_FLAGS);
   if (group === 'pr' && action === 'merge')
     deny('merging a pull request updates the default branch');
-  if (group === 'workflow' && action === 'run') deny('a workflow run can deploy');
+  if (group === 'workflow' && /^(run|enable|disable)$/.test(action ?? ''))
+    deny('a workflow run can deploy');
+  if (group === 'run' && /^(rerun|cancel|delete)$/.test(action ?? ''))
+    deny('a workflow run can deploy');
   if (group === 'repo' && /^(sync|edit|rename|archive|delete)$/.test(action ?? ''))
     deny(`gh repo ${action} changes the repository itself`);
   if (/^(secret|variable)$/.test(group ?? '') && /^(set|delete|remove)$/.test(action ?? ''))
@@ -409,7 +440,7 @@ function checkGh(args) {
   const route = positionals(args, GH_API_FLAGS)[1] ?? '';
   // With --input the body comes from a file, so the head branch cannot be checked.
   const heads = input ? [] : fields.filter((f) => f.startsWith('head=')).map((f) => f.slice(5));
-  checkApiWrite(method, route, heads);
+  checkApiWrite(method, route, heads, input ? null : fields);
 }
 
 // curl's one-letter options that take a value.
@@ -489,11 +520,16 @@ const CODE_WRITES = [
   /(?<![\w-])(-d|-f|-F|--data[\w-]*|--field|--raw-field|--input|--form)(?![\w-])/,
 ];
 
+// A push started from code: its target cannot be read. Text that only mentions a push is fine.
+const CODE_PUSHES =
+  /\b(run|call|system|popen|exec\w*|spawn\w*|check_\w+)\s*\(\s*\[?\s*['"`][^;\n]{0,200}?\bgit\b['"`\s,[]+(-\w+['"`\s,]+\S+['"`\s,]+)?push\b/i;
+
 function checkCode(args, source) {
   let code = null;
   if (args[0] === 'eval' || args.some((a) => /^-[a-zA-Z]*[ecp]$|^--(eval|print)(=|$)/.test(a)))
     code = args.join(' ');
   else if (source.includes('<<')) code = source.slice(source.indexOf('<<'));
+  if (code && CODE_PUSHES.test(code)) deny('inline code that runs git push. Run git push itself');
   if (code && CODE_NAMES_GITHUB.test(code) && CODE_WRITES.some((p) => p.test(code))) {
     deny('inline code that writes to the GitHub API. Use gh api for a pull request or a comment');
   }
@@ -512,6 +548,9 @@ function checkCommand(source, state, depth = 0) {
       deny('the program name is only known at run time');
     if (head === 'cd' || head === 'pushd' || head === 'popd') {
       const next = words[start + 1];
+      // `cd` to the folder the shell is already in changes nothing, whether it works or not.
+      if (head === 'cd' && state.dir && next && path.resolve(state.dir, next) === path.resolve(state.dir))
+        continue;
       // Judged against the new directory, but an implicit push afterwards is refused:
       // the cd can fail and leave the shell where it was.
       state.dir =
@@ -598,23 +637,17 @@ const CONNECTOR_DENY = [
 ];
 const READ_SQL = /^\s*(select|with|explain|show|table|values)\b/i;
 const WRITE_SQL =
-  /\b(insert|update|delete|merge|truncate|drop|alter|create|grant|revoke|call|do|copy|refresh|reindex|vacuum)\b/i;
+  /\b(insert|update|delete|merge|truncate|drop|alter|create|grant|revoke|call|do|copy|refresh|reindex|vacuum|into)\b|\bcron\s*\.\s*(un)?schedule|\bnet\s*\.\s*http_/i;
 
-// In these connector families any tool that changes something is denied by its verb, so a new tool
-// is covered without a list. A connector added in claude.ai can show up as a bare id, so an id is
-// treated as one of them. Other servers only get the list above.
+// In these connector families only a tool that reads, by its verb, passes, so a new or oddly named
+// write (`stage_routes`, `issue_cert`) is denied without a list. A connector added in claude.ai can
+// show up as a bare id, so an id is treated as one of them. Other servers only get the list above.
 const FAMILIES = /vercel|supabase|github|gmail|calendar|drive|aftertech/i;
 const OPAQUE_SERVER = /^[0-9a-f]{4,}-/i;
-const WRITE_VERBS = [
-  'create', 'update', 'edit', 'delete', 'remove', 'add', 'set', 'put', 'patch', 'pause', 'unpause',
-  'buy', 'transfer', 'promote', 'rollback', 'cancel', 'deploy', 'send', 'reply', 'forward', 'share',
-  'trash', 'untrash', 'move', 'respond', 'apply', 'execute', 'destroy', 'erase', 'purge', 'reset',
-  'replace', 'activate', 'deactivate', 'upsert', 'invalidate', 'assign', 'approve', 'merge',
-  'request', 'complete', 'run', 'trigger', 'rename', 'restore', 'rebase', 'archive', 'revoke',
-  'rotate', 'upload', 'import', 'register', 'renew', 'attach', 'detach', 'connect', 'disconnect',
-  'enable', 'disable', 'publish', 'start', 'stop', 'dispatch', 'write', 'push', 'fork', 'copy',
-  'insert', 'label', 'unlabel', 'mark', 'submit', 'dismiss', 'change', 'modify', 'bulk', 'batch',
-].join('|');
+const READ_VERBS =
+  /^(get|list|search|find|read|fetch|query|count|aggregate|describe|download|suggest|check|view|preview|analyze|explain|whoami|wait|validate|web_fetch|dry_run|git_namespaces|artifact_query|open_deployments|generate_typescript_types)([_-]|$)|_read$/;
+// Reads whose answer is a secret value.
+const SECRET_READS = /(^|_)(envs?|env_vars?|env_variables?|tokens?|sdk_keys?|api_keys?|secrets?)$/;
 // What a cloud session needs: a draft (nothing is sent), a pull request and comments on it.
 const ALLOWED_WRITES =
   /^(create_draft|update_draft|create_pull_request|add_\w*comment\w*|pull_request_review_write)$/;
@@ -658,9 +691,10 @@ function checkMcp(tool, input, cwd) {
   const opaque = OPAQUE_SERVER.test(server);
   if (!opaque && !FAMILIES.test(server)) return;
   if (ALLOWED_WRITES.test(action)) return;
-  // A bare verb ("create", "update") on an unknown id is a docs tool, not one of the families.
-  const verb = new RegExp(`^(${WRITE_VERBS})${opaque ? '[_-]' : '([_-]|$)'}`);
-  if (verb.test(action) || /_write$/.test(action))
+  if (SECRET_READS.test(action)) deny(`the connector tool ${action} returns secret values`);
+  // A one-word tool ("create", "update") on an unknown id is a docs tool, not one of the families.
+  if (opaque && !/[_-]/.test(action)) return;
+  if (!READ_VERBS.test(action) || /_write$/.test(action))
     deny(`the connector tool ${action} changes something outside this repository`);
 }
 

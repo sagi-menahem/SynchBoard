@@ -1,4 +1,4 @@
-// cloud-kit: v5 (source: ai-dev-environment, claude/cloud)
+// cloud-kit: v6 (source: ai-dev-environment, claude/cloud)
 // SessionStart hook, Claude Code cloud sessions only: print the owner's cloud rules and install npm
 // dependencies.
 // Covers the repo root and its direct subfolders that hold a package-lock.json. Skips a folder
@@ -99,6 +99,9 @@ const subfolders = readdirSync(root, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && !/^(\.|node_modules$)/.test(entry.name))
   .map((entry) => path.join(root, entry.name));
 
+// The hook has 600 s in all. Past that it is cancelled, and the notes above are lost with it.
+const deadline = Date.now() + 540_000;
+
 for (const folder of [root, ...subfolders]) {
   const lockfile = path.join(folder, 'package-lock.json');
   if (!existsSync(lockfile)) continue;
@@ -113,6 +116,7 @@ for (const folder of [root, ...subfolders]) {
   const result = spawnSync('npm', ['ci', '--no-audit', '--no-fund'], {
     cwd: folder,
     stdio: ['ignore', 2, 2],
+    timeout: Math.max(1000, deadline - Date.now()),
   });
   if (result.status === 0) {
     writeFileSync(stamp, hash);
